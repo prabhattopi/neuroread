@@ -1,0 +1,20 @@
+{
+  "name": "neuroread-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NeuroRead — Adaptive Cognitive & Dyslexia Reading Lens (Ryze Hacks 2026)",
+  "packageManager": "pnpm@9.12.2",
+  "scripts": {
+    "dev": "pnpm --filter @neuroread/web dev",
+    "dev:ext": "pnpm --filter @neuroread/extension dev",
+    "build": "pnpm -r build",
+    "test": "pnpm --filter @neuroread/core test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
