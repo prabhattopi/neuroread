@@ -5,17 +5,22 @@ import {
   type PresetId,
   type ReadingProfile,
 } from '@neuroread/core';
-import { useMemo, useState } from 'react';
-import { ControlsSidebar } from './components/ControlsSidebar';
+import { useEffect, useMemo, useState } from 'react';
+import { ControlsSidebar, type SidebarTab } from './components/ControlsSidebar';
+import { EyeResetModal } from './components/EyeResetModal';
 import { HeaderBar } from './components/HeaderBar';
 import { ReaderCanvas } from './components/ReaderCanvas';
 import { TextInputModal } from './components/TextInputModal';
 import { SAMPLE_DOCUMENTS } from './data/samples';
+import { useCognitiveTracker } from './hooks/useCognitiveTracker';
 
 export default function App() {
   const [activeSampleId, setActiveSampleId] = useState<string>(SAMPLE_DOCUMENTS[0]!.id);
   const [text, setText] = useState<string>(SAMPLE_DOCUMENTS[0]!.content);
   const [profile, setProfile] = useState<ReadingProfile>(READING_PRESETS.night_calm);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('assist');
+  const [autoAdapt, setAutoAdapt] = useState<boolean>(true);
+  const [autoAdaptedNotice, setAutoAdaptedNotice] = useState<boolean>(false);
   const [empathy, setEmpathy] = useState<EmpathySimulationOptions>({
     intensity: 0,
     swapMiddleLetters: true,
@@ -23,8 +28,29 @@ export default function App() {
     visualCrowding: true,
   });
   const [inputModalOpen, setInputModalOpen] = useState(false);
+  const [eyeResetOpen, setEyeResetOpen] = useState(false);
 
+  const tracker = useCognitiveTracker();
   const readability = useMemo(() => analyzeReadability(text), [text]);
+
+  // Auto-adapt reading typography cleanly when fatigue crosses into mild_strain or overload
+  useEffect(() => {
+    if (!autoAdapt || tracker.assessment.state === 'optimal') {
+      setAutoAdaptedNotice(false);
+      return;
+    }
+
+    const rec = tracker.assessment.recommendation;
+    setProfile((prev) => ({
+      ...prev,
+      lineHeight: Math.max(prev.lineHeight, rec.lineHeight),
+      letterSpacingEm: Math.max(prev.letterSpacingEm, rec.letterSpacingEm),
+      focusRulerEnabled: prev.focusRulerEnabled || rec.enableFocusRuler,
+      bionicEnabled: prev.bionicEnabled || rec.enableBionic,
+      microChunking: prev.microChunking || rec.enableMicroChunking,
+    }));
+    setAutoAdaptedNotice(true);
+  }, [autoAdapt, tracker.assessment]);
 
   const handleSelectSample = (id: string) => {
     const found = SAMPLE_DOCUMENTS.find((d) => d.id === id);
@@ -64,6 +90,9 @@ export default function App() {
         onSelectSample={handleSelectSample}
         onOpenInputModal={() => setInputModalOpen(true)}
         readability={readability}
+        assessment={tracker.assessment}
+        webcamActive={tracker.mode === 'webcam'}
+        onOpenFocusTab={() => setSidebarTab('focus')}
         empathyActive={empathy.intensity > 0}
         onToggleEmpathy={handleToggleEmpathy}
         onApplyNeuroFix={handleApplyNeuroFix}
@@ -72,11 +101,27 @@ export default function App() {
       <main className="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-4 xl:col-span-3 lg:h-full lg:min-h-0">
           <ControlsSidebar
+            activeTab={sidebarTab}
+            onChangeTab={setSidebarTab}
             profile={profile}
             onSelectPreset={handleSelectPreset}
             onUpdateProfile={handleUpdateProfile}
             empathy={empathy}
             onUpdateEmpathy={handleUpdateEmpathy}
+            videoRef={tracker.videoRef}
+            trackerMode={tracker.mode}
+            webcamInitializing={tracker.initializing}
+            cameraError={tracker.cameraError}
+            faceDetected={tracker.faceDetected}
+            liveEar={tracker.liveEar}
+            telemetry={tracker.telemetry}
+            assessment={tracker.assessment}
+            autoAdapt={autoAdapt}
+            onToggleAutoAdapt={setAutoAdapt}
+            onStartWebcam={tracker.startWebcam}
+            onStopWebcam={tracker.stopWebcam}
+            onSimulatePreset={tracker.applySimulationPreset}
+            onOpenEyeReset={() => setEyeResetOpen(true)}
           />
         </div>
 
@@ -86,7 +131,11 @@ export default function App() {
             profile={profile}
             empathy={empathy}
             jargonHits={readability.jargonHits}
+            assessment={tracker.assessment}
+            autoAdaptedNotice={autoAdaptedNotice}
             onApplyNeuroFix={handleApplyNeuroFix}
+            onReReadDetected={tracker.recordReReadLoop}
+            onOpenEyeReset={() => setEyeResetOpen(true)}
           />
         </div>
       </main>
@@ -102,6 +151,12 @@ export default function App() {
           }}
         />
       )}
+
+      <EyeResetModal
+        isOpen={eyeResetOpen}
+        onClose={() => setEyeResetOpen(false)}
+        onCompleteReset={tracker.resetFrictionCounters}
+      />
     </div>
   );
 }

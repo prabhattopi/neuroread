@@ -2,15 +2,18 @@ import {
   chunkParagraphs,
   simulateVisualStress,
   tokenizeBionic,
+  type CognitiveAssessment,
   type EmpathySimulationOptions,
   type JargonHit,
   type ReadingProfile,
 } from '@neuroread/core';
 import {
+  Activity,
   AlertTriangle,
   BookMarked,
   ChevronLeft,
   ChevronRight,
+  Eye,
   ScrollText,
   Sparkles,
   Wand2,
@@ -26,7 +29,11 @@ interface ReaderCanvasProps {
   profile: ReadingProfile;
   empathy: EmpathySimulationOptions;
   jargonHits: JargonHit[];
+  assessment: CognitiveAssessment;
+  autoAdaptedNotice: boolean;
   onApplyNeuroFix: () => void;
+  onReReadDetected: () => void;
+  onOpenEyeReset: () => void;
 }
 
 export function ReaderCanvas({
@@ -34,9 +41,14 @@ export function ReaderCanvas({
   profile,
   empathy,
   jargonHits,
+  assessment,
+  autoAdaptedNotice,
   onApplyNeuroFix,
+  onReReadDetected,
+  onOpenEyeReset,
 }: ReaderCanvasProps) {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const lastScrollTopRef = useRef<number>(0);
   const [rulerY, setRulerY] = useState<number>(120);
   const [viewMode, setViewMode] = useState<ViewMode>('paginated');
   const [currentPage, setCurrentPage] = useState<number>(0);
@@ -68,7 +80,6 @@ export function ReaderCanvas({
     );
   }, [text, profile.microChunking, empathyActive, empathy]);
 
-  // Group blocks into clean pages (~95 words per page) for Paginated Mode
   const pages = useMemo(() => {
     const result: string[][] = [];
     let bucket: string[] = [];
@@ -92,15 +103,14 @@ export function ReaderCanvas({
   const safePage = Math.min(currentPage, pages.length - 1);
   const visibleBlocks = viewMode === 'paginated' ? (pages[safePage] ?? []) : blocks;
 
-  // Reset to page 0 when document text changes
   useEffect(() => {
     setCurrentPage(0);
+    lastScrollTopRef.current = 0;
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
     }
   }, [text]);
 
-  // Keyboard shortcuts: Up/Down for Focus Ruler, Left/Right for Pages (when modals closed)
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (selectedJargon || drawerOpen) return;
@@ -117,18 +127,31 @@ export function ReaderCanvas({
         if (e.key === 'ArrowRight') {
           setCurrentPage((p) => Math.min(pages.length - 1, p + 1));
         } else if (e.key === 'ArrowLeft') {
-          setCurrentPage((p) => Math.max(0, p - 1));
+          setCurrentPage((p) => {
+            if (p > 0) onReReadDetected();
+            return Math.max(0, p - 1);
+          });
         }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [profile.focusRulerEnabled, viewMode, pages.length, selectedJargon, drawerOpen]);
+  }, [profile.focusRulerEnabled, viewMode, pages.length, selectedJargon, drawerOpen, onReReadDetected]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!profile.focusRulerEnabled || !scrollBodyRef.current) return;
     const rect = scrollBodyRef.current.getBoundingClientRect();
     setRulerY(e.clientY - rect.top + scrollBodyRef.current.scrollTop);
+  };
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const currentTop = e.currentTarget.scrollTop;
+    if (lastScrollTopRef.current - currentTop > 110) {
+      onReReadDetected();
+      lastScrollTopRef.current = currentTop;
+    } else if (currentTop > lastScrollTopRef.current) {
+      lastScrollTopRef.current = currentTop;
+    }
   };
 
   const rulerBandHalf = Math.max(24, profile.fontSizePx * profile.lineHeight * 0.85);
@@ -155,6 +178,30 @@ export function ReaderCanvas({
         </div>
       )}
 
+      {/* Adaptive Cognitive Intervention Banner */}
+      {!empathyActive && assessment.state !== 'optimal' && (
+        <div className="shrink-0 rounded-2xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-indigo-100">
+            <Activity className="w-4 h-4 text-cyan-300 shrink-0" />
+            <span>
+              <strong>
+                {autoAdaptedNotice ? 'Auto-Adapted for Strain:' : 'Cognitive Strain Detected:'}
+              </strong>{' '}
+              {assessment.triggers[0] ?? 'Increased visual load detected'}
+            </span>
+          </div>
+          {assessment.recommendation.suggestMicroBreak && (
+            <button
+              type="button"
+              onClick={onOpenEyeReset}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" /> 20s Eye Reset
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Main Self-Contained Reading Card */}
       <article
         className={`flex-1 min-h-[460px] flex flex-col overflow-hidden rounded-2xl border transition-colors duration-300 shadow-2xl ${tint.surfaceClass} ${tint.textClass} ${tint.borderClass}`}
@@ -169,7 +216,6 @@ export function ReaderCanvas({
           </span>
 
           <div className="flex items-center gap-2">
-            {/* Scroll vs Paginated Switch */}
             <div className="inline-flex items-center rounded-lg border border-black/15 dark:border-white/10 p-0.5 bg-black/5">
               <button
                 type="button"
@@ -195,7 +241,6 @@ export function ReaderCanvas({
               </button>
             </div>
 
-            {/* Jargon Glossary Drawer Trigger */}
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -211,9 +256,9 @@ export function ReaderCanvas({
         <div
           ref={scrollBodyRef}
           onMouseMove={handleMouseMove}
+          onScroll={handleScroll}
           className="relative flex-1 overflow-y-auto px-6 sm:px-10 py-6"
         >
-          {/* Focus Ruler lives ONLY inside the text body so header/footer stay crisp */}
           {profile.focusRulerEnabled && (
             <div
               aria-hidden="true"
@@ -324,7 +369,7 @@ export function ReaderCanvas({
           </div>
         </div>
 
-        {/* Crisp Footer Bar: Pagination Controls + Quick Hint */}
+        {/* Crisp Footer Bar */}
         <div
           className={`shrink-0 px-5 py-2.5 border-t ${tint.borderClass} flex flex-wrap items-center justify-between gap-2 text-xs ${tint.mutedClass}`}
         >
@@ -339,7 +384,10 @@ export function ReaderCanvas({
               <button
                 type="button"
                 disabled={safePage === 0}
-                onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                onClick={() => {
+                  onReReadDetected();
+                  setCurrentPage((p) => Math.max(0, p - 1));
+                }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/15 disabled:opacity-35 hover:bg-indigo-500/15 transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-3.5 h-3.5" /> Prev
@@ -360,7 +408,6 @@ export function ReaderCanvas({
         </div>
       </article>
 
-      {/* Click-outside / Esc / X dismissible Popover & Drawer */}
       <JargonOverlay
         selectedWord={selectedJargon}
         allHits={jargonHits}

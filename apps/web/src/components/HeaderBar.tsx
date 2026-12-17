@@ -1,5 +1,5 @@
-import type { ReadabilityReport } from '@neuroread/core';
-import { BookOpen, Brain, Eye, FileUp, Sparkles, Wand2 } from 'lucide-react';
+import type { CognitiveAssessment, ReadabilityReport } from '@neuroread/core';
+import { Activity, BookOpen, Brain, Eye, FileUp, Sparkles, Wand2 } from 'lucide-react';
 import { SAMPLE_DOCUMENTS } from '../data/samples';
 
 interface HeaderBarProps {
@@ -7,6 +7,9 @@ interface HeaderBarProps {
   onSelectSample: (id: string) => void;
   onOpenInputModal: () => void;
   readability: ReadabilityReport;
+  assessment: CognitiveAssessment;
+  webcamActive: boolean;
+  onOpenFocusTab: () => void;
   empathyActive: boolean;
   onToggleEmpathy: () => void;
   onApplyNeuroFix: () => void;
@@ -17,6 +20,9 @@ export function HeaderBar({
   onSelectSample,
   onOpenInputModal,
   readability,
+  assessment,
+  webcamActive,
+  onOpenFocusTab,
   empathyActive,
   onToggleEmpathy,
   onApplyNeuroFix,
@@ -28,11 +34,18 @@ export function HeaderBar({
         ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
         : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
 
+  const batteryBadge =
+    assessment.state === 'overload'
+      ? 'bg-rose-500/20 text-rose-200 border-rose-400/50 animate-pulse'
+      : assessment.state === 'mild_strain'
+        ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+
   return (
     <header className="shrink-0 z-30 border-b border-slate-800/80 bg-[#0B1020]/95 backdrop-blur-md">
       <div className="max-w-[1440px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        {/* Brand + Live Readability Pill */}
-        <div className="flex items-center gap-3">
+        {/* Brand + Live Readability + Cognitive Battery */}
+        <div className="flex items-center gap-2.5">
           <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
             <Brain className="w-4 h-4 text-white" />
           </div>
@@ -49,11 +62,21 @@ export function HeaderBar({
             <BookOpen className="w-3 h-3 text-slate-400" />
             <span className="text-slate-300">{readability.wordCount}w</span>
             <span className="text-slate-600">•</span>
-            <span className="text-slate-300">~{readability.estimatedMinutes}m</span>
             <span className={`px-1.5 py-0.5 rounded-md border capitalize ${difficultyBadge}`}>
-              Grade {readability.fleschKincaidGrade} ({readability.difficulty})
+              Grade {readability.fleschKincaidGrade}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenFocusTab}
+            title="Open Cognitive Fatigue & Webcam HUD"
+            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-xl border transition cursor-pointer ${batteryBadge}`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Battery {assessment.cognitiveBattery}%</span>
+            {webcamActive && <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />}
+          </button>
         </div>
 
         {/* Sample Switcher + Paste/PDF */}
@@ -98,7 +121,7 @@ export function HeaderBar({
             title="Experience visual crowding & letter-swap barriers, then fix with NeuroRead"
           >
             <Eye className="w-3.5 h-3.5" />
-            {empathyActive ? 'Simulating Stress' : 'Empathy Simulator'}
+            {empathyActive ? 'Simulating Stress' : 'Empathy'}
           </button>
 
           <button

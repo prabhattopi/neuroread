@@ -1,42 +1,94 @@
 import {
   READING_PRESETS,
+  type CognitiveAssessment,
+  type CognitiveTelemetryInput,
   type EmpathySimulationOptions,
   type FontFamilyId,
   type PresetId,
   type ReadingProfile,
   type TintId,
 } from '@neuroread/core';
-import { Eye, Focus, RotateCcw, Sliders, Sparkles, Type } from 'lucide-react';
-import { useState } from 'react';
+import {
+  Activity,
+  Camera,
+  CameraOff,
+  Eye,
+  Focus,
+  RotateCcw,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Type,
+} from 'lucide-react';
+import type { RefObject } from 'react';
 import { FONT_CLASS_MAP, TINT_STYLES } from '../data/samples';
+import type { TrackerMode } from '../hooks/useCognitiveTracker';
 
-type SidebarTab = 'assist' | 'style' | 'empathy';
+export type SidebarTab = 'assist' | 'style' | 'focus' | 'empathy';
 
 interface ControlsSidebarProps {
+  activeTab: SidebarTab;
+  onChangeTab: (tab: SidebarTab) => void;
   profile: ReadingProfile;
   onSelectPreset: (id: PresetId) => void;
   onUpdateProfile: (patch: Partial<ReadingProfile>) => void;
   empathy: EmpathySimulationOptions;
   onUpdateEmpathy: (patch: Partial<EmpathySimulationOptions>) => void;
+  // Phase 4 Cognitive Telemetry Props
+  videoRef: RefObject<HTMLVideoElement | null>;
+  trackerMode: TrackerMode;
+  webcamInitializing: boolean;
+  cameraError: string | null;
+  faceDetected: boolean;
+  liveEar: number;
+  telemetry: CognitiveTelemetryInput;
+  assessment: CognitiveAssessment;
+  autoAdapt: boolean;
+  onToggleAutoAdapt: (val: boolean) => void;
+  onStartWebcam: () => void;
+  onStopWebcam: () => void;
+  onSimulatePreset: (preset: 'optimal' | 'mild' | 'overload') => void;
+  onOpenEyeReset: () => void;
 }
 
 export function ControlsSidebar({
+  activeTab,
+  onChangeTab,
   profile,
   onSelectPreset,
   onUpdateProfile,
   empathy,
   onUpdateEmpathy,
+  videoRef,
+  trackerMode,
+  webcamInitializing,
+  cameraError,
+  faceDetected,
+  liveEar,
+  telemetry,
+  assessment,
+  autoAdapt,
+  onToggleAutoAdapt,
+  onStartWebcam,
+  onStopWebcam,
+  onSimulatePreset,
+  onOpenEyeReset,
 }: ControlsSidebarProps) {
-  const [activeTab, setActiveTab] = useState<SidebarTab>('assist');
+  const batteryColor =
+    assessment.state === 'overload'
+      ? 'bg-rose-500'
+      : assessment.state === 'mild_strain'
+        ? 'bg-amber-400'
+        : 'bg-emerald-400';
 
   return (
     <aside className="rounded-2xl border border-slate-800 bg-slate-900/80 flex flex-col lg:h-full overflow-hidden">
-      {/* Compact Tab Bar — No vertical page scrolling needed! */}
-      <div className="p-2 border-b border-slate-800 grid grid-cols-3 gap-1 bg-slate-950/50 shrink-0">
+      {/* 4 Compact Tabs */}
+      <div className="p-1.5 border-b border-slate-800 grid grid-cols-4 gap-1 bg-slate-950/50 shrink-0">
         <button
           type="button"
-          onClick={() => setActiveTab('assist')}
-          className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+          onClick={() => onChangeTab('assist')}
+          className={`py-2 px-1.5 rounded-xl text-[11px] font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${
             activeTab === 'assist'
               ? 'bg-indigo-600 text-white shadow'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
@@ -48,8 +100,8 @@ export function ControlsSidebar({
 
         <button
           type="button"
-          onClick={() => setActiveTab('style')}
-          className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+          onClick={() => onChangeTab('style')}
+          className={`py-2 px-1.5 rounded-xl text-[11px] font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${
             activeTab === 'style'
               ? 'bg-indigo-600 text-white shadow'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
@@ -61,8 +113,23 @@ export function ControlsSidebar({
 
         <button
           type="button"
-          onClick={() => setActiveTab('empathy')}
-          className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+          onClick={() => onChangeTab('focus')}
+          className={`py-2 px-1.5 rounded-xl text-[11px] font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${
+            activeTab === 'focus'
+              ? 'bg-indigo-600 text-white shadow'
+              : trackerMode === 'webcam'
+                ? 'text-emerald-300 bg-emerald-500/10'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+          }`}
+        >
+          <Activity className="w-3.5 h-3.5" />
+          Focus AI
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChangeTab('empathy')}
+          className={`py-2 px-1.5 rounded-xl text-[11px] font-semibold flex flex-col items-center gap-0.5 transition cursor-pointer ${
             activeTab === 'empathy'
               ? empathy.intensity > 0
                 ? 'bg-amber-500 text-slate-950 shadow'
@@ -304,6 +371,158 @@ export function ControlsSidebar({
                 />
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Phase 4: On-Device MediaPipe Cognitive Tracker */}
+        {activeTab === 'focus' && (
+          <div className="space-y-3.5 text-xs">
+            {/* Privacy Banner */}
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-2.5 flex items-start gap-2 text-[11px] text-emerald-200">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>100% On-Device Vision:</strong> MediaPipe FaceLandmarker runs locally in
+                WebAssembly. Zero video ever leaves your device.
+              </span>
+            </div>
+
+            {/* Webcam Control + Preview */}
+            {trackerMode === 'webcam' ? (
+              <div className="space-y-2">
+                <div className="relative rounded-xl overflow-hidden border border-slate-700 bg-black aspect-[4/3]">
+                  <video
+                    ref={videoRef}
+                    muted
+                    playsInline
+                    className="w-full h-full object-cover scale-x-[-1]"
+                  />
+                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-black/70 text-white flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        faceDetected ? 'bg-emerald-400' : 'bg-amber-400'
+                      }`}
+                    />
+                    {faceDetected ? `Face Locked • EAR ${liveEar}` : 'Looking Away'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onStopWebcam}
+                  className="w-full py-2 rounded-xl text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <CameraOff className="w-3.5 h-3.5" /> Stop Webcam Sensor
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={webcamInitializing}
+                onClick={onStartWebcam}
+                className="w-full py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                {webcamInitializing
+                  ? 'Loading MediaPipe FaceLandmarker...'
+                  : 'Enable On-Device Webcam Tracker'}
+              </button>
+            )}
+
+            {cameraError && (
+              <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl p-2">
+                {cameraError}
+              </p>
+            )}
+
+            {/* Cognitive Battery Gauge */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-slate-400">Cognitive Battery</span>
+                <span className="font-bold text-white capitalize">
+                  {assessment.cognitiveBattery}% ({assessment.state.replace('_', ' ')})
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${batteryColor}`}
+                  style={{ width: `${assessment.cognitiveBattery}%` }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                <div className="rounded-lg bg-slate-900 p-2 border border-slate-800">
+                  <div className="text-slate-400">Blinks / min</div>
+                  <div className="font-semibold text-slate-200">{telemetry.blinkRatePerMin}</div>
+                </div>
+                <div className="rounded-lg bg-slate-900 p-2 border border-slate-800">
+                  <div className="text-slate-400">Squint Ratio</div>
+                  <div className="font-semibold text-slate-200">
+                    {Math.round(telemetry.squintRatio * 100)}%
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-900 p-2 border border-slate-800">
+                  <div className="text-slate-400">Head Drift</div>
+                  <div className="font-semibold text-slate-200">{telemetry.headDriftDeg}°</div>
+                </div>
+                <div className="rounded-lg bg-slate-900 p-2 border border-slate-800">
+                  <div className="text-slate-400">Re-read Loops</div>
+                  <div className="font-semibold text-slate-200">{telemetry.reReadScrollLoops}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Auto-Adapt Toggle */}
+            <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2.5 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-slate-200">Auto-Adapt Reading UI</div>
+                <div className="text-[10px] text-slate-400">
+                  Widens spacing &amp; enables ruler on strain
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoAdapt}
+                onChange={(e) => onToggleAutoAdapt(e.target.checked)}
+                className="accent-indigo-500 h-4 w-4 cursor-pointer"
+              />
+            </label>
+
+            {/* Demo Simulation Presets (Works even without a webcam) */}
+            <div className="space-y-1.5 pt-1 border-t border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Simulate Strain (No-Cam Demo)
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSimulatePreset('optimal')}
+                  className="py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                >
+                  Fresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSimulatePreset('mild')}
+                  className="py-1.5 rounded-lg text-[11px] font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 cursor-pointer"
+                >
+                  Strain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSimulatePreset('overload')}
+                  className="py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 cursor-pointer"
+                >
+                  Overload
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenEyeReset}
+              className="w-full py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+            >
+              Launch 20-20-20 Eye Reset
+            </button>
           </div>
         )}
 
