@@ -16,6 +16,7 @@ import {
   Eye,
   Pause,
   Play,
+  RotateCcw,
   ScrollText,
   Sparkles,
   Square,
@@ -27,7 +28,7 @@ import { FONT_CLASS_MAP, TINT_STYLES } from '../data/samples';
 import { useSpeechReader } from '../hooks/useSpeechReader';
 import { simplifyWithHybridAI, type SimplifyResult } from '../utils/aiEngine';
 import { JargonOverlay } from './JargonOverlay';
-import { SimplifyDrawer, type DrawerTabMode } from './SimplifyDrawer';
+import { SimplifyDrawer, type DrawerTabMode, type SimplifyScope } from './SimplifyDrawer';
 
 type ViewMode = 'paginated' | 'scroll';
 
@@ -57,17 +58,21 @@ export function ReaderCanvas({
   onReplaceText,
 }: ReaderCanvasProps) {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<(HTMLDivElement | null)[]>([]);
   const lastScrollTopRef = useRef<number>(0);
+
   const [rulerY, setRulerY] = useState<number>(120);
   const [viewMode, setViewMode] = useState<ViewMode>('paginated');
-  const [currentPage, setCurrentPage] = useState<number>(0);
+  const [activeSectionIndex, setActiveSectionIndex] = useState<number>(0);
+  const [sectionOverrides, setSectionOverrides] = useState<Record<number, string>>({});
   const [selectedJargon, setSelectedJargon] = useState<JargonHit | null>(null);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
-  // Phase 5: AI Simplifier Drawer (Per-Tab Persistent Cache) + Synchronized Word TTS
+  // AI Simplifier Drawer (Unified Section/Full Scope + Per-Tab Cache) + Synchronized Word TTS
   const speech = useSpeechReader();
   const [simplifyOpen, setSimplifyOpen] = useState(false);
   const [simplifyMode, setSimplifyMode] = useState<DrawerTabMode>('plain');
+  const [simplifyScope, setSimplifyScope] = useState<SimplifyScope>('section');
   const [simplifyLoading, setSimplifyLoading] = useState(false);
   const [simplifyCache, setSimplifyCache] = useState<Record<string, SimplifyResult>>({});
   const simplifyAbortRef = useRef<AbortController | null>(null);
@@ -84,7 +89,8 @@ export function ReaderCanvas({
     return map;
   }, [jargonHits]);
 
-  const blocks = useMemo(() => {
+  // Base canonical sections (~95 words each) — shared across BOTH Paginated & Scroll views
+  const baseSections = useMemo(() => {
     const rawBlocks = profile.microChunking
       ? chunkParagraphs(text, 2)
       : text
@@ -92,17 +98,11 @@ export function ReaderCanvas({
           .map((p) => p.trim())
           .filter(Boolean);
 
-    return rawBlocks.map((block) =>
-      empathyActive ? simulateVisualStress(block, empathy) : block,
-    );
-  }, [text, profile.microChunking, empathyActive, empathy]);
-
-  const pages = useMemo(() => {
     const result: string[][] = [];
     let bucket: string[] = [];
     let bucketWords = 0;
 
-    for (const block of blocks) {
+    for (const block of rawBlocks) {
       const words = block.split(/\s+/).length;
       if (bucket.length > 0 && bucketWords + words > 95) {
         result.push(bucket);
@@ -115,27 +115,68 @@ export function ReaderCanvas({
     }
     if (bucket.length > 0) result.push(bucket);
     return result.length > 0 ? result : [['']];
-  }, [blocks]);
+  }, [text, profile.microChunking]);
 
-  const safePage = Math.min(currentPage, pages.length - 1);
-  const visibleBlocks = viewMode === 'paginated' ? (pages[safePage] ?? []) : blocks;
+  const totalSections = baseSections.length;
+  const safeSectionIndex = Math.min(activeSectionIndex, totalSections - 1);
 
-  // Joined visible string used for exact charIndex karaoke TTS synchronization
-  const visibleSpeechText = useMemo(() => visibleBlocks.join('\n\n'), [visibleBlocks]);
+  // Merge non-destructive per-section AI overrides with Empathy simulation
+  const resolvedSections = useMemo(() => {
+    return baseSections.map((origBlocks, sIdx) => {
+      const overrideText = sectionOverrides[sIdx];
+      const sourceBlocks = overrideText
+        ? overrideText
+            .split(/\n{2,}/)
+            .map((p) => p.trim())
+            .filter(Boolean)
+        : origBlocks;
 
-  // Compute global character start offset for each rendered block
-  const blockOffsets = useMemo(() => {
-    const offsets: number[] = [];
+      return {
+        isSimplified: Boolean(overrideText),
+        blocks: sourceBlocks.map((b) => (empathyActive ? simulateVisualStress(b, empathy) : b)),
+        rawText: sourceBlocks.join('\n\n'),
+      };
+    });
+  }, [baseSections, sectionOverrides, empathyActive, empathy]);
+
+  // Which sections are currently rendered on screen (1 in Paginated, all in Scroll)
+  const renderedSectionIndices = useMemo(
+    () =>
+      viewMode === 'paginated'
+        ? [safeSectionIndex]
+        : resolvedSections.map((_, idx) => idx),
+    [viewMode, safeSectionIndex, resolvedSections],
+  );
+
+  // Compute global char offsets for exact TTS karaoke word highlighting across rendered sections
+  const { visibleSpeechText, sectionBlockOffsets } = useMemo(() => {
+    const offsets: number[][] = [];
+    const parts: string[] = [];
     let cursor = 0;
-    for (const b of visibleBlocks) {
-      offsets.push(cursor);
-      cursor += b.length + 2; // accounts for "\n\n" joiner
-    }
-    return offsets;
-  }, [visibleBlocks]);
 
+    for (const sIdx of renderedSectionIndices) {
+      const sec = resolvedSections[sIdx];
+      const blockStarts: number[] = [];
+      if (sec) {
+        for (const b of sec.blocks) {
+          blockStarts.push(cursor);
+          parts.push(b);
+          cursor += b.length + 2; // "\n\n"
+        }
+      }
+      offsets[sIdx] = blockStarts;
+    }
+
+    return {
+      visibleSpeechText: parts.join('\n\n'),
+      sectionBlockOffsets: offsets,
+    };
+  }, [renderedSectionIndices, resolvedSections]);
+
+  // Reset overrides and section index when a brand-new document loads
   useEffect(() => {
-    setCurrentPage(0);
+    setActiveSectionIndex(0);
+    setSectionOverrides({});
     lastScrollTopRef.current = 0;
     speech.stop();
     if (scrollBodyRef.current) {
@@ -143,6 +184,17 @@ export function ReaderCanvas({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
+
+  // Scroll to active section when switching from Paginated -> Scroll
+  const handleSwitchViewMode = (nextMode: ViewMode) => {
+    setViewMode(nextMode);
+    if (nextMode === 'scroll') {
+      requestAnimationFrame(() => {
+        const target = sectionRefs.current[safeSectionIndex];
+        target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      });
+    }
+  };
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -159,10 +211,10 @@ export function ReaderCanvas({
       if (viewMode === 'paginated') {
         if (e.key === 'ArrowRight') {
           speech.stop();
-          setCurrentPage((p) => Math.min(pages.length - 1, p + 1));
+          setActiveSectionIndex((p) => Math.min(totalSections - 1, p + 1));
         } else if (e.key === 'ArrowLeft') {
           speech.stop();
-          setCurrentPage((p) => {
+          setActiveSectionIndex((p) => {
             if (p > 0) onReReadDetected();
             return Math.max(0, p - 1);
           });
@@ -174,7 +226,7 @@ export function ReaderCanvas({
   }, [
     profile.focusRulerEnabled,
     viewMode,
-    pages.length,
+    totalSections,
     selectedJargon,
     drawerOpen,
     simplifyOpen,
@@ -182,25 +234,43 @@ export function ReaderCanvas({
     speech,
   ]);
 
-  const passageKey = useMemo(() => {
-    const src = visibleSpeechText || text;
-    return `${src.length}:${src.slice(0, 48)}:${src.slice(-24)}`;
-  }, [visibleSpeechText, text]);
+  const activeSectionText = resolvedSections[safeSectionIndex]?.rawText ?? text;
+  const targetSourceText =
+    simplifyScope === 'full' ? text : activeSectionText || text;
 
-  const activeCacheKey = `${passageKey}::${simplifyMode}`;
+  const targetKeyPrefix = useMemo(() => {
+    const src = targetSourceText;
+    const scopeTag = simplifyScope === 'full' ? 'full' : `s${safeSectionIndex}`;
+    return `${scopeTag}:${src.length}:${src.slice(0, 40)}:${src.slice(-20)}`;
+  }, [targetSourceText, simplifyScope, safeSectionIndex]);
+
+  const activeCacheKey = `${targetKeyPrefix}::${simplifyMode}`;
   const activeSimplifyResult = simplifyCache[activeCacheKey] ?? null;
 
   const cachedModes: Record<DrawerTabMode, boolean> = {
-    plain: Boolean(simplifyCache[`${passageKey}::plain`]),
-    bullets: Boolean(simplifyCache[`${passageKey}::bullets`]),
-    analogy: Boolean(simplifyCache[`${passageKey}::analogy`]),
+    plain: Boolean(simplifyCache[`${targetKeyPrefix}::plain`]),
+    bullets: Boolean(simplifyCache[`${targetKeyPrefix}::bullets`]),
+    analogy: Boolean(simplifyCache[`${targetKeyPrefix}::analogy`]),
   };
 
-  const runSimplify = async (mode: DrawerTabMode, forceRefresh = false) => {
+  const runSimplify = async (
+    mode: DrawerTabMode,
+    forceRefresh = false,
+    overrideScope?: SimplifyScope,
+  ) => {
+    const effectiveScope = overrideScope ?? simplifyScope;
+    const src =
+      effectiveScope === 'full'
+        ? text
+        : (resolvedSections[safeSectionIndex]?.rawText ?? text);
+    const scopeTag = effectiveScope === 'full' ? 'full' : `s${safeSectionIndex}`;
+    const prefix = `${scopeTag}:${src.length}:${src.slice(0, 40)}:${src.slice(-20)}`;
+    const targetKey = `${prefix}::${mode}`;
+
     setSimplifyMode(mode);
+    if (overrideScope) setSimplifyScope(overrideScope);
     setSimplifyOpen(true);
 
-    const targetKey = `${passageKey}::${mode}`;
     if (!forceRefresh && simplifyCache[targetKey]) {
       setSimplifyLoading(false);
       return;
@@ -214,7 +284,7 @@ export function ReaderCanvas({
     try {
       const res = await simplifyWithHybridAI({
         mode,
-        text: visibleSpeechText || text,
+        text: src,
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
@@ -224,11 +294,22 @@ export function ReaderCanvas({
         }));
       }
     } catch {
-      // Aborted when user switched tab or closed drawer
+      // Aborted when user switched tab/scope or closed drawer
     } finally {
       if (simplifyAbortRef.current === controller) {
         setSimplifyLoading(false);
       }
+    }
+  };
+
+  const handleApplySimplified = (output: string) => {
+    if (simplifyScope === 'section' && totalSections > 1) {
+      setSectionOverrides((prev) => ({
+        ...prev,
+        [safeSectionIndex]: output,
+      }));
+    } else {
+      onReplaceText(output);
     }
   };
 
@@ -239,16 +320,38 @@ export function ReaderCanvas({
   };
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const currentTop = e.currentTarget.scrollTop;
+    const container = e.currentTarget;
+    const currentTop = container.scrollTop;
+
     if (lastScrollTopRef.current - currentTop > 110) {
       onReReadDetected();
       lastScrollTopRef.current = currentTop;
     } else if (currentTop > lastScrollTopRef.current) {
       lastScrollTopRef.current = currentTop;
     }
+
+    // Keep activeSectionIndex synced while scrolling in Scroll mode
+    if (viewMode === 'scroll' && totalSections > 1) {
+      const containerTop = container.getBoundingClientRect().top;
+      let closestIdx = 0;
+      let closestDist = Infinity;
+      for (let i = 0; i < totalSections; i += 1) {
+        const el = sectionRefs.current[i];
+        if (!el) continue;
+        const d = Math.abs(el.getBoundingClientRect().top - containerTop - 40);
+        if (d < closestDist) {
+          closestDist = d;
+          closestIdx = i;
+        }
+      }
+      if (closestIdx !== activeSectionIndex) {
+        setActiveSectionIndex(closestIdx);
+      }
+    }
   };
 
   const rulerBandHalf = Math.max(24, profile.fontSizePx * profile.lineHeight * 0.85);
+  const anySectionSimplified = Object.keys(sectionOverrides).length > 0;
 
   return (
     <div className="flex flex-col lg:h-full gap-3">
@@ -311,17 +414,23 @@ export function ReaderCanvas({
       <article
         className={`flex-1 min-h-[460px] flex flex-col overflow-hidden rounded-2xl border transition-colors duration-300 shadow-2xl ${tint.surfaceClass} ${tint.textClass} ${tint.borderClass}`}
       >
-        {/* Crisp Un-Dimmed Card Header with AI Simplify + Synchronized Audio TTS */}
+        {/* Crisp Un-Dimmed Card Header */}
         <div
           className={`shrink-0 px-4 sm:px-5 py-2.5 border-b ${tint.borderClass} flex flex-wrap items-center justify-between gap-2 text-xs ${tint.mutedClass}`}
         >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-            <strong className={tint.textClass}>{profile.name}</strong>
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              <strong className={tint.textClass}>{profile.name}</strong>
+            </span>
+            {totalSections > 1 && (
+              <span className="text-[11px] px-2 py-0.5 rounded-md bg-black/10 font-medium tabular-nums">
+                Section {safeSectionIndex + 1}/{totalSections}
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Synchronized Word-by-Word Audio Controls */}
             {speech.supported && (
               <div className="inline-flex items-center gap-1 rounded-lg border border-black/15 dark:border-white/10 px-1.5 py-0.5 bg-black/5">
                 {!speech.isSpeaking ? (
@@ -373,7 +482,6 @@ export function ReaderCanvas({
               </div>
             )}
 
-            {/* AI Simplify Trigger */}
             <button
               type="button"
               onClick={() => void runSimplify(simplifyMode)}
@@ -383,11 +491,10 @@ export function ReaderCanvas({
               AI Simplify
             </button>
 
-            {/* Paginated vs Scroll Switch */}
             <div className="inline-flex items-center rounded-lg border border-black/15 dark:border-white/10 p-0.5 bg-black/5">
               <button
                 type="button"
-                onClick={() => setViewMode('paginated')}
+                onClick={() => handleSwitchViewMode('paginated')}
                 className={`px-2 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
                   viewMode === 'paginated'
                     ? 'bg-indigo-600 text-white shadow-sm'
@@ -398,7 +505,7 @@ export function ReaderCanvas({
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('scroll')}
+                onClick={() => handleSwitchViewMode('scroll')}
                 className={`px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
                   viewMode === 'scroll'
                     ? 'bg-indigo-600 text-white shadow-sm'
@@ -472,90 +579,178 @@ export function ReaderCanvas({
                   : `${profile.wordSpacingEm}em`,
             }}
           >
-            {visibleBlocks.map((block, idx) => {
-              const tokens = tokenizeBionic(block, {
-                fixationRatio: profile.bionicFixation,
-                syllableAssist: profile.syllableAssist,
-              });
-              const blockStart = blockOffsets[idx] ?? 0;
-              let localCursor = 0;
+            {renderedSectionIndices.map((sIdx) => {
+              const sec = resolvedSections[sIdx];
+              if (!sec) return null;
+              const blockStarts = sectionBlockOffsets[sIdx] ?? [];
+              const showDashedDivider =
+                (viewMode === 'scroll' && (sIdx > 0 || sec.isSimplified)) ||
+                sec.isSimplified;
 
               return (
-                <p
-                  key={`${safePage}-${idx}-${block.slice(0, 12)}`}
+                <div
+                  key={sIdx}
+                  ref={(el) => {
+                    sectionRefs.current[sIdx] = el;
+                  }}
+                  onClick={() => setActiveSectionIndex(sIdx)}
                   className={
-                    profile.microChunking
-                      ? `mb-4 p-4 rounded-xl border ${tint.borderClass} bg-black/[0.03]`
-                      : 'mb-5 last:mb-0'
+                    sec.isSimplified
+                      ? 'mb-6 rounded-2xl border-2 border-dashed border-cyan-400/55 bg-cyan-500/[0.06] p-4 sm:p-5'
+                      : viewMode === 'scroll' && totalSections > 1
+                        ? 'mb-6'
+                        : ''
                   }
                 >
-                  {tokens.map((tok, tIdx) => {
-                    const globalStart = blockStart + localCursor;
-                    const globalEnd = globalStart + tok.raw.length;
-                    localCursor += tok.raw.length;
+                  {/* Dashed Indicator Header — Shows clearly where AI Simplified vs Original Text */}
+                  {showDashedDivider && (
+                    <div
+                      className={`mb-3 pb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans ${
+                        sec.isSimplified
+                          ? 'border-b border-dashed border-cyan-400/40 text-cyan-400'
+                          : `border-t border-dashed ${tint.borderClass} pt-3 ${tint.mutedClass}`
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-semibold tracking-wide">
+                        {sec.isSimplified ? (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Section {sIdx + 1}/{totalSections} • AI Simplified
+                          </>
+                        ) : (
+                          <>
+                            Section {sIdx + 1}/{totalSections} • Original Text
+                            {anySectionSimplified ? ' (Continues from above)' : ''}
+                          </>
+                        )}
+                      </span>
 
-                    if (tok.type !== 'word') {
-                      return <span key={tIdx}>{tok.raw}</span>;
-                    }
+                      <div className="flex items-center gap-2">
+                        {sec.isSimplified ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSectionOverrides((prev) => {
+                                const next = { ...prev };
+                                delete next[sIdx];
+                                return next;
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 font-medium cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Restore Original
+                          </button>
+                        ) : (
+                          viewMode === 'scroll' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveSectionIndex(sIdx);
+                                void runSimplify(simplifyMode, false, 'section');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-400 font-medium cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3" /> Simplify Section {sIdx + 1}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-                    const isSpokenActive =
-                      speech.isSpeaking &&
-                      speech.activeCharIndex !== null &&
-                      speech.activeCharIndex >= globalStart &&
-                      speech.activeCharIndex < globalEnd + 1;
-
-                    const jargon = !empathyActive
-                      ? jargonMap.get(tok.raw.toLowerCase())
-                      : undefined;
-                    const displayLead = profile.bionicEnabled ? tok.lead : '';
-                    const displayRest = profile.bionicEnabled ? tok.rest : tok.raw;
-
-                    const content = (
-                      <>
-                        {displayLead && <strong className="font-bold">{displayLead}</strong>}
-                        <span className={profile.bionicEnabled ? 'opacity-90' : ''}>
-                          {displayRest}
-                        </span>
-                      </>
-                    );
-
-                    const spokenClass = isSpokenActive
-                      ? 'bg-cyan-400/35 ring-2 ring-cyan-400/60 rounded px-0.5 transition-colors'
-                      : '';
-
-                    if (jargon) {
-                      return (
-                        <button
-                          key={tIdx}
-                          type="button"
-                          onClick={() => setSelectedJargon(jargon)}
-                          title="Click for instant plain-English definition"
-                          className={`inline underline decoration-dotted decoration-indigo-400 underline-offset-4 hover:bg-indigo-500/20 rounded px-0.5 transition cursor-pointer ${spokenClass}`}
-                        >
-                          {content}
-                        </button>
-                      );
-                    }
-
-                    if (profile.syllableAssist && tok.syllableHint && tok.syllableHint !== tok.raw) {
-                      return (
-                        <span
-                          key={tIdx}
-                          title={`Syllables: ${tok.syllableHint}`}
-                          className={spokenClass}
-                        >
-                          {content}
-                        </span>
-                      );
-                    }
+                  {sec.blocks.map((block, bIdx) => {
+                    const tokens = tokenizeBionic(block, {
+                      fixationRatio: profile.bionicFixation,
+                      syllableAssist: profile.syllableAssist,
+                    });
+                    const blockStart = blockStarts[bIdx] ?? 0;
+                    let localCursor = 0;
 
                     return (
-                      <span key={tIdx} className={spokenClass}>
-                        {content}
-                      </span>
+                      <p
+                        key={`${sIdx}-${bIdx}-${block.slice(0, 10)}`}
+                        className={
+                          profile.microChunking
+                            ? `mb-4 last:mb-0 p-4 rounded-xl border ${tint.borderClass} bg-black/[0.03]`
+                            : 'mb-5 last:mb-0'
+                        }
+                      >
+                        {tokens.map((tok, tIdx) => {
+                          const globalStart = blockStart + localCursor;
+                          const globalEnd = globalStart + tok.raw.length;
+                          localCursor += tok.raw.length;
+
+                          if (tok.type !== 'word') {
+                            return <span key={tIdx}>{tok.raw}</span>;
+                          }
+
+                          const isSpokenActive =
+                            speech.isSpeaking &&
+                            speech.activeCharIndex !== null &&
+                            speech.activeCharIndex >= globalStart &&
+                            speech.activeCharIndex < globalEnd + 1;
+
+                          const jargon = !empathyActive
+                            ? jargonMap.get(tok.raw.toLowerCase())
+                            : undefined;
+                          const displayLead = profile.bionicEnabled ? tok.lead : '';
+                          const displayRest = profile.bionicEnabled ? tok.rest : tok.raw;
+
+                          const content = (
+                            <>
+                              {displayLead && <strong className="font-bold">{displayLead}</strong>}
+                              <span className={profile.bionicEnabled ? 'opacity-90' : ''}>
+                                {displayRest}
+                              </span>
+                            </>
+                          );
+
+                          const spokenClass = isSpokenActive
+                            ? 'bg-cyan-400/35 ring-2 ring-cyan-400/60 rounded px-0.5 transition-colors'
+                            : '';
+
+                          if (jargon) {
+                            return (
+                              <button
+                                key={tIdx}
+                                type="button"
+                                onClick={() => setSelectedJargon(jargon)}
+                                title="Click for instant plain-English definition"
+                                className={`inline underline decoration-dotted decoration-indigo-400 underline-offset-4 hover:bg-indigo-500/20 rounded px-0.5 transition cursor-pointer ${spokenClass}`}
+                              >
+                                {content}
+                              </button>
+                            );
+                          }
+
+                          if (
+                            profile.syllableAssist &&
+                            tok.syllableHint &&
+                            tok.syllableHint !== tok.raw
+                          ) {
+                            return (
+                              <span
+                                key={tIdx}
+                                title={`Syllables: ${tok.syllableHint}`}
+                                className={spokenClass}
+                              >
+                                {content}
+                              </span>
+                            );
+                          }
+
+                          return (
+                            <span key={tIdx} className={spokenClass}>
+                              {content}
+                            </span>
+                          );
+                        })}
+                      </p>
                     );
                   })}
-                </p>
+                </div>
               );
             })}
           </div>
@@ -573,42 +768,48 @@ export function ReaderCanvas({
                 : 'Click any underlined word to decode its meaning'}
           </span>
 
-          {viewMode === 'paginated' && (
+          {viewMode === 'paginated' ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={safePage === 0}
+                disabled={safeSectionIndex === 0}
                 onClick={() => {
                   speech.stop();
                   onReReadDetected();
-                  setCurrentPage((p) => Math.max(0, p - 1));
+                  setActiveSectionIndex((p) => Math.max(0, p - 1));
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/15 disabled:opacity-35 hover:bg-indigo-500/15 transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-3.5 h-3.5" /> Prev
               </button>
               <span className="font-medium tabular-nums">
-                Page {safePage + 1} / {pages.length}
+                Section {safeSectionIndex + 1} / {totalSections}
               </span>
               <button
                 type="button"
-                disabled={safePage >= pages.length - 1}
+                disabled={safeSectionIndex >= totalSections - 1}
                 onClick={() => {
                   speech.stop();
-                  setCurrentPage((p) => Math.min(pages.length - 1, p + 1));
+                  setActiveSectionIndex((p) => Math.min(totalSections - 1, p + 1));
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-black/15 disabled:opacity-35 hover:bg-indigo-500/15 transition cursor-pointer disabled:cursor-not-allowed"
               >
                 Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          ) : (
+            totalSections > 1 && (
+              <span className="font-medium tabular-nums">
+                Reading Section {safeSectionIndex + 1} / {totalSections}
+              </span>
+            )
           )}
         </div>
       </article>
 
       <JargonOverlay
         selectedWord={selectedJargon}
-        passageContext={visibleSpeechText}
+        passageContext={activeSectionText}
         allHits={jargonHits}
         drawerOpen={drawerOpen}
         onSelectWord={(hit) => setSelectedJargon(hit)}
@@ -619,10 +820,14 @@ export function ReaderCanvas({
       <SimplifyDrawer
         isOpen={simplifyOpen}
         mode={simplifyMode}
+        scope={simplifyScope}
+        activeSectionNumber={safeSectionIndex + 1}
+        totalSections={totalSections}
         loading={simplifyLoading}
         result={activeSimplifyResult}
         cachedModes={cachedModes}
         onSelectMode={(m) => void runSimplify(m, false)}
+        onSelectScope={(s) => void runSimplify(simplifyMode, false, s)}
         onRefreshActiveMode={() => void runSimplify(simplifyMode, true)}
         onClose={() => {
           simplifyAbortRef.current?.abort();
@@ -630,7 +835,7 @@ export function ReaderCanvas({
           setSimplifyOpen(false);
         }}
         onSpeakOutput={(out) => speech.play(out)}
-        onApplyToReader={(out) => onReplaceText(out)}
+        onApplyToReader={handleApplySimplified}
       />
     </div>
   );

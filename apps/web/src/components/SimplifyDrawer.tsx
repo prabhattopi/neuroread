@@ -3,14 +3,19 @@ import { useEffect } from 'react';
 import type { SimplifyResult } from '../utils/aiEngine';
 
 export type DrawerTabMode = 'plain' | 'bullets' | 'analogy';
+export type SimplifyScope = 'section' | 'full';
 
 interface SimplifyDrawerProps {
   isOpen: boolean;
   mode: DrawerTabMode;
+  scope: SimplifyScope;
+  activeSectionNumber: number;
+  totalSections: number;
   loading: boolean;
   result: SimplifyResult | null;
   cachedModes: Record<DrawerTabMode, boolean>;
   onSelectMode: (mode: DrawerTabMode) => void;
+  onSelectScope: (scope: SimplifyScope) => void;
   onRefreshActiveMode: () => void;
   onClose: () => void;
   onSpeakOutput: (text: string) => void;
@@ -65,16 +70,20 @@ function FormattedSimplifyOutput({ text }: { text: string }) {
 }
 
 /**
- * Slide-over AI Simplifier Drawer with per-tab persistence and active-tab refresh.
- * Closes ONLY via the X button (or Esc when not generating) so accidental clicks never wipe output.
+ * Slide-over AI Simplifier Drawer with unified Section vs Full-Doc scope,
+ * per-tab persistence, and active-tab refresh. Closes strictly via X (or Esc when idle).
  */
 export function SimplifyDrawer({
   isOpen,
   mode,
+  scope,
+  activeSectionNumber,
+  totalSections,
   loading,
   result,
   cachedModes,
   onSelectMode,
+  onSelectScope,
   onRefreshActiveMode,
   onClose,
   onSpeakOutput,
@@ -123,6 +132,37 @@ export function SimplifyDrawer({
           </div>
         </div>
 
+        {/* Scope Selector (Synced across both Paginated & Scroll views!) */}
+        {totalSections > 1 && (
+          <div className="px-5 py-2.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-400 font-medium">Target Scope:</span>
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => onSelectScope('section')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  scope === 'section'
+                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Section {activeSectionNumber} / {totalSections}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectScope('full')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  scope === 'full'
+                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Full Doc ({totalSections} sections)
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Mode Switcher — Persists each tab independently */}
         <div className="px-5 py-3 border-b border-slate-800 grid grid-cols-3 gap-2 bg-slate-950/40">
           {(
@@ -159,7 +199,8 @@ export function SimplifyDrawer({
             <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-center space-y-2">
               <Sparkles className="w-6 h-6 text-indigo-400 mx-auto animate-spin" />
               <p className="text-xs text-slate-300">
-                Generating {mode === 'bullets' ? '3 Bullets' : mode === 'analogy' ? 'Analogy' : 'Plain English'}...
+                Generating {mode === 'bullets' ? '3 Bullets' : mode === 'analogy' ? 'Analogy' : 'Plain English'}{' '}
+                for {scope === 'full' ? 'Full Document' : `Section ${activeSectionNumber}/${totalSections}`}...
               </p>
               <p className="text-[11px] text-slate-500">
                 Other tabs remain saved • Click × anytime to close
@@ -179,7 +220,9 @@ export function SimplifyDrawer({
                     ? `Gemini AI (${result.model})`
                     : `Offline Fallback (${result.model})`}
                 </span>
-                <span className="text-slate-500">Cached for this passage</span>
+                <span className="text-slate-500">
+                  {scope === 'full' ? 'Full Doc' : `Section ${activeSectionNumber}/${totalSections}`} • Cached
+                </span>
               </div>
 
               <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
@@ -210,7 +253,9 @@ export function SimplifyDrawer({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow cursor-pointer"
             >
               <Wand2 className="w-3.5 h-3.5" />
-              Load Into Reader
+              {scope === 'section' && totalSections > 1
+                ? `Apply to Section ${activeSectionNumber}/${totalSections}`
+                : 'Load Into Reader'}
             </button>
           </div>
         )}

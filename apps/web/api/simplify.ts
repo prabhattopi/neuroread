@@ -30,7 +30,7 @@ export function cleanPlainTextOutput(raw: string): string {
 }
 
 export function buildPrompt(mode: SimplifyMode, text: string, term?: string): string {
-  const safeText = text.slice(0, 3500);
+  const safeText = text.slice(0, 12000);
   const formattingRule =
     'CRITICAL FORMATTING RULE: Output plain text ONLY. Never use markdown symbols like *, **, #, _, or backticks.';
 
@@ -79,7 +79,7 @@ export async function generateWithGemini(
         model,
         contents: prompt,
         config: {
-          maxOutputTokens: 320,
+          maxOutputTokens: 550,
           temperature: 0.4,
           thinkingConfig: {
             thinkingLevel: ThinkingLevel.MINIMAL,
