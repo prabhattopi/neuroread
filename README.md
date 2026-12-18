@@ -1,27 +1,79 @@
 # NeuroRead — Adaptive Cognitive & Dyslexia Reading Lens
 
-> Built for **Ryze Hacks 2026** (Accessible Education • AI in Education • Student Wellbeing)
+> Built for **Ryze Hacks 2026** (Accessible Education • AI in Education • Student Wellbeing & Productivity)
 
-NeuroRead is a privacy-first, real-time adaptive reading companion that detects cognitive fatigue and reading friction on-device (via MediaPipe webcam telemetry + reading rhythm) and dynamically transforms dense text into dyslexia-friendly, focus-guided, plain-English micro-chunks.
+**NeuroRead** is a privacy-first, real-time adaptive reading companion (Web Studio + Chrome Extension) that detects cognitive strain and visual fatigue **100% on-device** using MediaPipe webcam telemetry and reading behavior—then dynamically adapts dense text into dyslexia-friendly, focus-guided, plain-English micro-chunks.
+
+---
+
+## Why NeuroRead?
+
+Traditional accessibility tools are static—a student still has to manually tweak fonts while exhausted. NeuroRead pairs **on-device Computer Vision** with **evidence-based typography** and **hybrid Gemini Flash-Lite AI**:
+
+- **On-Device Cognitive Fatigue Radar (Zero Video Leaves Device):** Uses `@mediapipe/tasks-vision` (`FaceLandmarker` in WebAssembly/WebGL) to track Eye Aspect Ratio (EAR), blink rate, sustained squinting, head posture drift, gaze off-screen time, and scroll re-read loops—computing a live **Cognitive Battery (0–100%)**.
+- **Automatic Adaptive Reading UI:** When strain or overload is detected, NeuroRead widens line/letter spacing, activates Bionic fixation anchors, enables the **Line Focus Ruler**, and triggers a **20-20-20 Eye Reset** break timer.
+- **Dyslexia & Visual Stress Empathy Simulator:** Lets educators, peers, and judges experience visual crowding, letter transposition, and `b/d/p/q` mirroring—and fix it in 1 click.
+- **Hybrid AI Cognitive Simplifier + Synchronized TTS:** Rewrites dense passages into **Plain English (Grade 6–7)**, **3 Bullet Takeaways**, or an **Analogy** via Gemini Flash-Lite (`@google/genai`) with per-tab caching and an instant deterministic offline fallback, paired with **word-by-word highlighted Read Aloud**.
+- **100% Client-Side PDF & Local Jargon Decoder:** Extract text from `.pdf`/`.txt` locally via `pdfjs-dist` and decode academic jargon offline in `<5ms`.
+- **Chrome Manifest V3 Extension (`WXT`):** Brings NeuroRead's Bionic anchors, Focus Ruler, Irlen tints, AI Simplifier, TTS, and MediaPipe Side Panel onto **any webpage** (Wikipedia, arXiv, blogs).
+
+---
 
 ## Monorepo Architecture
 
 ```
 neuroread/
 ├── apps/
-│   ├── web/         # NeuroRead Studio (React 19 + Vite + Tailwind v4)
-│   └── extension/   # Chrome Manifest V3 Extension (WXT + Side Panel)
+│   ├── web/            # NeuroRead Studio (React 19 + Vite 8 + Tailwind CSS v4 + Vercel /api/simplify)
+│   └── extension/      # Chrome Manifest V3 Extension (WXT + Side Panel + Content Script)
 ├── packages/
-│   └── core/        # Shared Cognitive Engine, Bionic Formatter, Fatigue Scorer
-├── .env.example     # Safe template for API keys
-├── .gitignore       # Industry-standard git ignore rules
+│   └── core/           # Shared Cognitive Engine (Bionic, Readability, Fatigue, Simulator, Presets)
+├── .env.example        # Template for GEMINI_API_KEY
+├── LICENSE             # MIT License
 └── pnpm-workspace.yaml
 ```
 
-## Quick Start
+---
+
+## Quick Start (Local Development)
 
 ```bash
+# 1. Install dependencies
 pnpm install
-pnpm test        # Run cognitive engine unit tests
-pnpm dev         # Start NeuroRead Web Studio
+
+# 2. Optional: enable Gemini AI simplification (falls back offline if omitted)
+cp .env.example .env
+# Add your free key from https://aistudio.google.com/apikey to .env
+
+# 3. Run unit tests (Vitest) & typechecks
+pnpm test
+pnpm typecheck
+
+# 4. Start NeuroRead Web Studio (http://localhost:5173)
+pnpm dev
+
+# 5. Build Chrome Extension (.output/chrome-mv3)
+pnpm build
 ```
+
+### Load Chrome Extension Locally
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select `apps/extension/.output/chrome-mv3`.
+3. Open any article (e.g. Wikipedia) and click the **NeuroRead** icon to open the Side Panel.
+
+---
+
+## Tech Stack
+
+- **Core Engine:** TypeScript 7, Vitest 5
+- **Web Studio:** React 19, Vite 8, Tailwind CSS v4, Lucide Icons, `pdfjs-dist`
+- **On-Device Computer Vision:** `@mediapipe/tasks-vision` (`FaceLandmarker` WASM/WebGL)
+- **AI Simplifier:** `@google/genai` (`gemini-3.5-flash-lite` with `ThinkingLevel.MINIMAL`) + Vercel Serverless Function + Local Glossary Fallback
+- **Chrome Extension:** WXT (`0.21+`), Chrome Manifest V3 Side Panel & Content Scripts
+- **Audio:** Web Speech Synthesis API with synchronized `onboundary` word tracking
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
