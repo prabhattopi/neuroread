@@ -1,0 +1,30 @@
+{
+  "name": "@neuroread/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-mediapipe.mjs",
+    "dev": "wxt",
+    "prebuild": "node scripts/copy-mediapipe.mjs",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "typecheck": "node scripts/copy-mediapipe.mjs && wxt prepare && tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^3.11.1",
+    "@mediapipe/tasks-vision": "^1.4.0",
+    "@neuroread/core": "workspace:*",
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@wxt-dev/module-react": "latest",
+    "tailwindcss": "^4.3.5",
+    "wxt": "latest"
+  }
+}
