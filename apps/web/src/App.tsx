@@ -7,6 +7,7 @@ import {
 } from '@neuroread/core';
 import { useEffect, useMemo, useState } from 'react';
 import { ControlsSidebar, type SidebarTab } from './components/ControlsSidebar';
+import { ExtensionModal } from './components/ExtensionModal';
 import { EyeResetModal } from './components/EyeResetModal';
 import { HeaderBar } from './components/HeaderBar';
 import { ReaderCanvas } from './components/ReaderCanvas';
@@ -28,6 +29,7 @@ export default function App() {
     visualCrowding: true,
   });
   const [inputModalOpen, setInputModalOpen] = useState(false);
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
   const [eyeResetOpen, setEyeResetOpen] = useState(false);
 
   const tracker = useCognitiveTracker();
@@ -89,6 +91,7 @@ export default function App() {
         activeSampleId={activeSampleId}
         onSelectSample={handleSelectSample}
         onOpenInputModal={() => setInputModalOpen(true)}
+        onOpenExtensionModal={() => setExtensionModalOpen(true)}
         readability={readability}
         assessment={tracker.assessment}
         webcamActive={tracker.mode === 'webcam'}
@@ -155,6 +158,11 @@ export default function App() {
           }}
         />
       )}
+
+      <ExtensionModal
+        isOpen={extensionModalOpen}
+        onClose={() => setExtensionModalOpen(false)}
+      />
 
       <EyeResetModal
         isOpen={eyeResetOpen}

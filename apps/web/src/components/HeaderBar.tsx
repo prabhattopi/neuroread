@@ -1,11 +1,12 @@
 import type { CognitiveAssessment, ReadabilityReport } from '@neuroread/core';
-import { Activity, BookOpen, Brain, Eye, FileUp, Sparkles, Wand2 } from 'lucide-react';
+import { Activity, BookOpen, Brain, Eye, FileUp, Puzzle, Sparkles, Wand2 } from 'lucide-react';
 import { SAMPLE_DOCUMENTS } from '../data/samples';
 
 interface HeaderBarProps {
   activeSampleId: string;
   onSelectSample: (id: string) => void;
   onOpenInputModal: () => void;
+  onOpenExtensionModal: () => void;
   readability: ReadabilityReport;
   assessment: CognitiveAssessment;
   webcamActive: boolean;
@@ -19,6 +20,7 @@ export function HeaderBar({
   activeSampleId,
   onSelectSample,
   onOpenInputModal,
+  onOpenExtensionModal,
   readability,
   assessment,
   webcamActive,
@@ -105,6 +107,16 @@ export function HeaderBar({
           >
             <FileUp className="w-3.5 h-3.5 text-cyan-400" />
             Paste / PDF
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenExtensionModal}
+            title="Download NeuroRead Chrome Extension (.zip)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-slate-900 hover:bg-slate-800 text-indigo-300 border border-indigo-500/35 transition cursor-pointer"
+          >
+            <Puzzle className="w-3.5 h-3.5 text-indigo-400" />
+            Extension
           </button>
         </div>
 
