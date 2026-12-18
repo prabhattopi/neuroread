@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google/genai": "^3.11.1",
     "@mediapipe/tasks-vision": "^1.4.0",
     "@neuroread/core": "workspace:*",
     "lucide-react": "^1.90.0",

@@ -136,6 +136,10 @@ export default function App() {
             onApplyNeuroFix={handleApplyNeuroFix}
             onReReadDetected={tracker.recordReReadLoop}
             onOpenEyeReset={() => setEyeResetOpen(true)}
+            onReplaceText={(newText) => {
+              setActiveSampleId('simplified');
+              setText(newText);
+            }}
           />
         </div>
       </main>
