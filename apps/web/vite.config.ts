@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { generateWithGemini, type SimplifyMode } from './api/simplify';
+import { generateWithGemini, type SimplifyMode } from './api/simplify.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
